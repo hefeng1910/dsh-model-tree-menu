@@ -181,6 +181,16 @@ window.__ModuleLoader__.load({
 .mtm_check{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;color:var(--dsw-alias-brand-primary)}
 .mtm_spinner{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 30%,transparent);border-top-color:var(--dsw-alias-brand-primary);animation:mtm_spin .7s linear infinite}
 @keyframes mtm_spin{to{transform:rotate(360deg)}}
+
+/* DSH 0.3 model-menu extension points: options rows and detail panes */
+.mtm_menuDetail{width:264px;min-width:0;max-width:min(320px,100vw - 32px);box-sizing:border-box}
+.mtm_detailBody{min-width:0;padding:2px 0 2px}
+.mtm_badgedName{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%}
+.mtm_badgedNameText{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mtm_badge{flex:none;display:inline-block;padding:1px 6px;border-radius:999px;font-size:10.5px;line-height:16px;font-weight:500;background:color-mix(in srgb,var(--dsw-alias-label-secondary) 14%,transparent);color:var(--dsw-alias-label-secondary)}
+.mtm_badge_info{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,transparent);color:var(--dsw-alias-brand-primary)}
+.mtm_badge_success{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 16%,transparent);color:var(--dsw-alias-state-success-primary)}
+.mtm_badge_warning{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-primary)}
 `;
 
     // ---------------------------------------------------------------------
@@ -219,20 +229,23 @@ window.__ModuleLoader__.load({
     }
 
     function ModelTreeSelect(props) {
-      const { locked, available, directory, load, select, t, renderSlot } = props;
+      const { locked, available, directory, load, select, t, renderSlot, resolveText } = props;
       const state = React.useSyncExternalStore(
         (fn) => directory.subscribe(fn),
         () => directory.getSnapshot()
       );
       const [open, setOpen] = React.useState(false);
-      // pane: "root" | "providers" | "models" | "effort"
+      // pane: "root" | "providers" | "models" | "effort" | "detail"
       const [pane, setPane] = React.useState('root');
+      const [detailPane, setDetailPane] = React.useState(null);
       const [providerId, setProviderId] = React.useState(null);
       const [query, setQuery] = React.useState('');
       const [highlighted, setHighlighted] = React.useState(0);
       const [menuPos, setMenuPos] = React.useState(null);
       const [toast, setToast] = React.useState(null);
       const toastSeq = React.useRef(0);
+      // Key of the model-menu option row to focus when returning from a detail pane.
+      const focusReturnKeyRef = React.useRef(null);
 
       const rootRef = React.useRef(null);
       const triggerRef = React.useRef(null);
@@ -326,7 +339,22 @@ window.__ModuleLoader__.load({
       // Focus management when panes change
       React.useEffect(() => {
         if (!open) return;
+        if (pane === 'detail') {
+          // A detail pane places its own initial focus (autoFocus commits before
+          // this effect); otherwise keep the menu surface focusable for Escape/Tab.
+          if (menuRef.current && menuRef.current.contains(document.activeElement)) return;
+          const target = menuRef.current || triggerRef.current;
+          if (target) target.focus();
+          return;
+        }
         if (pane === 'models' && searchRef.current) { searchRef.current.focus(); return; }
+        if (pane === 'root' && focusReturnKeyRef.current !== null) {
+          const key = focusReturnKeyRef.current;
+          focusReturnKeyRef.current = null;
+          const rows = menuRef.current ? Array.from(menuRef.current.querySelectorAll('[data-model-menu-pane]')) : [];
+          const back = rows.find((row) => row.dataset && row.dataset.modelMenuPane === key);
+          if (back && !back.disabled) { back.focus(); return; }
+        }
         const first = itemRefs.current.find((n) => n && !n.disabled);
         if (first) first.focus();
       }, [open, pane]);
@@ -338,15 +366,40 @@ window.__ModuleLoader__.load({
         setQuery('');
         setHighlighted(0);
         setPane('root');
+        setDetailPane(null);
         setOpen(true);
         reload();
       };
       const close = (restore) => {
         setOpen(false);
         setPane('root');
+        setDetailPane(null);
         setProviderId(null);
+        focusReturnKeyRef.current = null;
         if (restore) queueMicrotask(() => triggerRef.current && triggerRef.current.focus());
       };
+      const dismiss = () => {
+        setOpen(false);
+        setPane('root');
+        setDetailPane(null);
+        setProviderId(null);
+        focusReturnKeyRef.current = null;
+        if (triggerRef.current) triggerRef.current.focus();
+      };
+      const reportFailure = (message) => {
+        toastSeq.current += 1;
+        setToast({ seq: toastSeq.current, text: String(message) });
+      };
+      const openPane = (paneRef) => {
+        if (!paneRef || typeof paneRef.key !== 'string') return;
+        focusReturnKeyRef.current = paneRef.key;
+        setDetailPane({ key: paneRef.key, title: paneRef.title || paneRef.key });
+        setQuery('');
+        setHighlighted(0);
+        setPane('detail');
+      };
+      // Shared contract for conversation.input.model.options / .pane contributions.
+      const controls = { locked: locked || busy, dismiss, reportFailure };
       const openProvider = (pid) => {
         setProviderId(pid);
         setQuery('');
@@ -384,10 +437,30 @@ window.__ModuleLoader__.load({
       const triggerLabel = effortLabel === undefined ? modelLabel : modelLabel + ' · ' + effortLabel;
       const triggerAria = waiting ? t('trigger.loading') : currentChoice === undefined ? t('trigger.fallback') : effortLabel === undefined ? t('trigger.aria', { model: modelLabel }) : t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel });
 
-      const renderModelLabel = (provider, model, placement, selected) => h('span', {
-        'data-provider-id': provider.id,
-        'data-model-id': model.id
-      }, renderSlot ? renderSlot('conversation.input.model.label', { provider, model, placement, selected }, { fallback: model.name }) : model.name);
+      const renderModelLabel = (provider, model, placement, selected) => {
+        let fallback = model.name;
+        if (model.badge !== undefined) {
+          let badgeText = '';
+          try {
+            badgeText = resolveText ? resolveText(model.badge.text) : (typeof model.badge.text === 'string' ? model.badge.text : '');
+          } catch (_e) { badgeText = ''; }
+          if (badgeText) {
+            const tone = model.badge.tone || 'neutral';
+            const tag = h('span', { className: 'mtm_badge mtm_badge_' + tone }, badgeText);
+            const nameEl = h('span', { className: 'mtm_badgedNameText' }, model.name);
+            fallback = h('span', { className: 'mtm_badgedName' },
+              placement === 'trigger' ? tag : null,
+              placement === 'trigger' ? ' ' : null,
+              nameEl,
+              placement === 'trigger' ? null : ' ',
+              placement === 'trigger' ? null : tag);
+          }
+        }
+        return h('span', {
+          'data-provider-id': provider.id,
+          'data-model-id': model.id
+        }, renderSlot ? renderSlot('conversation.input.model.label', { provider, model, placement, selected }, { fallback }) : fallback);
+      };
 
       let itemIndex = 0;
       const itemRef = () => {
@@ -399,6 +472,11 @@ window.__ModuleLoader__.load({
         if (ev.nativeEvent && ev.nativeEvent.isComposing) return;
         if (ev.key === 'Escape') {
           ev.preventDefault();
+          if (pane === 'detail') {
+            if (detailPane) focusReturnKeyRef.current = detailPane.key;
+            setPane('root');
+            return;
+          }
           if (pane === 'models') { setPane('providers'); setQuery(''); return; }
           if (pane === 'effort') { setPane('root'); return; }
           if (pane === 'providers') { setPane('root'); return; }
@@ -406,6 +484,13 @@ window.__ModuleLoader__.load({
           return;
         }
         if (!open) return;
+        if (pane === 'detail') {
+          // Detail panes hold plugin controls and prose; Tab dismisses the card
+          // like the shipped selector rather than activating a control inside it.
+          if (ev.key === 'Tab') { ev.preventDefault(); close(true); return; }
+          if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+          // Arrow keys still cycle the pane's rows (e.g. the team switch).
+        }
         if (pane === 'models') {
           const n = filteredModels.length;
           if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && n > 0) {
@@ -422,17 +507,24 @@ window.__ModuleLoader__.load({
           if (ev.key === 'Tab' && ev.shiftKey) { ev.preventDefault(); setPane('providers'); setQuery(''); return; }
         }
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-          const items = itemRefs.current.filter((n) => n);
-          if (items.length === 0) return;
+          // Query the live menu so plugin-contributed rows (e.g. the Agent
+          // Teams option) take part in keyboard navigation together with ours.
+          const rows = menuRef.current
+            ? Array.from(menuRef.current.querySelectorAll('button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="switch"]:not([disabled])'))
+            : [];
+          if (rows.length === 0) return;
           ev.preventDefault();
-          const active = items.indexOf(document.activeElement);
+          const active = rows.indexOf(document.activeElement);
           const delta = ev.key === 'ArrowDown' ? 1 : -1;
-          const idx = active === -1 ? (delta > 0 ? 0 : items.length - 1) : (active + delta + items.length) % items.length;
-          items[idx] && items[idx].focus();
+          const idx = active === -1 ? (delta > 0 ? 0 : rows.length - 1) : (active + delta + rows.length) % rows.length;
+          if (rows[idx]) rows[idx].focus();
         }
       };
 
       const onBlur = (ev) => {
+        // Clicking explanation text in a plugin detail pane can clear focus
+        // without leaving its page; don't dismiss the menu in that case.
+        if (pane === 'detail' && ev.relatedTarget === null) return;
         if (ev.relatedTarget instanceof Node && ((rootRef.current && rootRef.current.contains(ev.relatedTarget)) || (menuRef.current && menuRef.current.contains(ev.relatedTarget)))) return;
         close(false);
       };
@@ -453,10 +545,27 @@ window.__ModuleLoader__.load({
 
       const renderMenuBody = () => {
         if (pane === 'root') {
-          return [
+          const nodes = [
             cell(t('menu.model'), currentChoice ? renderModelLabel(currentChoice.group, currentChoice.model, 'menu', true) : modelLabel, () => { setPane('providers'); setQuery(''); setHighlighted(0); }, 'cell-model'),
             reasoning !== undefined && cell(t('menu.effort'), effortLabel, () => setPane('effort'), 'cell-effort')
           ];
+          // DSH 0.3 extension point: plugins (e.g. agent-team) append rows after
+          // the model/effort cells and may open their own detail pane.
+          if (renderSlot) {
+            const options = renderSlot('conversation.input.model.options', Object.assign({}, controls, { openPane }));
+            if (options !== null && options !== undefined) {
+              nodes.push(h(React.Fragment, { key: 'model-options' }, options));
+            }
+          }
+          return nodes;
+        }
+        if (pane === 'detail' && detailPane) {
+          const nodes = [header(detailPane.title, () => { focusReturnKeyRef.current = detailPane.key; setPane('root'); })];
+          const content = renderSlot
+            ? renderSlot('conversation.input.model.pane', controls, { entryKey: detailPane.key })
+            : null;
+          nodes.push(h('div', { className: 'mtm_scroll mtm_detailBody', 'data-model-menu-detail': detailPane.key }, content));
+          return nodes;
         }
         if (pane === 'providers') {
           if (state.status === 'loading' && providers.length === 0) return h('div', { className: 'mtm_status' }, t('status.loading'));
@@ -554,9 +663,10 @@ window.__ModuleLoader__.load({
       const menuEl = open && h('div', {
           ref: menuRef,
           id: id + '-menu',
-          className: 'mtm_menu',
-          role: pane === 'root' || pane === 'providers' || pane === 'effort' ? 'menu' : 'dialog',
-          'aria-label': t('menu.aria'),
+          className: 'mtm_menu' + (pane === 'detail' ? ' mtm_menuDetail' : ''),
+          tabIndex: pane === 'detail' ? -1 : undefined,
+          role: pane === 'detail' ? 'group' : 'menu',
+          'aria-label': pane === 'detail' && detailPane ? detailPane.title : t('menu.aria'),
           'aria-busy': state.status === 'loading' || busy ? 'true' : undefined,
           style: menuPos || { visibility: 'hidden', left: 0, top: 0 }
         },
@@ -600,9 +710,10 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     return {
       // The modelDirectory service proxy binds `this.ctx` to the CALLER's
-      // context, so our own context must also carry remote/remote.session (the
-      // service's own inject list) or calling directoryFor() throws.
-      inject: ['locale', 'sessions', 'slots', 'modelDirectories', 'remote', 'remote.session'],
+      // context, so our own context must carry the service's own inject list
+      // (remote, remote.session, remote.models, remote.subagents) or calling
+      // directoryFor() throws.
+      inject: ['locale', 'sessions', 'slots', 'modelDirectories', 'remote', 'remote.session', 'remote.models', 'remote.subagents'],
       apply(ctx) {
         // Inject styles once per page
         ctx.effect(() => {
@@ -630,22 +741,32 @@ window.__ModuleLoader__.load({
           locale: NS,
           // Higher priority than the shipped occupant (0) so this replaces it.
           priority: 100,
-          // Keep the child label slot alive so label-provider plugins still apply.
+          // Keep the shipped child slots alive: the inline model label, plus the
+          // DSH 0.3 extension points that let plugins (e.g. agent-team) append
+          // root-menu rows and open their own detail pane.
           children: {
-            'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true }
+            'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
+            'conversation.input.model.options': { kind: 'list', scope: 'session' },
+            'conversation.input.model.pane': { kind: 'keyed', scope: 'session' }
           },
           inject: (sessionId) => {
             const models = ctx.modelDirectories || ctx.get('modelDirectories');
             const sessions = ctx.sessions || ctx.get('sessions');
             let directory;
             try { directory = models ? models.directoryFor(sessionId) : undefined; } catch (_e) { directory = undefined; }
-            const isSubagent = sessions !== undefined && sessions.subagentAddress(sessionId) !== undefined;
-            const available = directory !== undefined && !isSubagent;
+            const address = sessions !== undefined ? sessions.subagentAddress(sessionId) : undefined;
+            // DSH 0.3: ordinary sessions and continuable subagents may select
+            // models; one-shot subagents cannot.
+            const selectable = address === undefined || address.mode === 'continuable';
+            const available = directory !== undefined && selectable;
             return {
               available,
               directory: directory ? directory.store : EMPTY_DIRECTORY_STORE,
               load: () => { if (available) directory.load().catch(() => {}); },
-              select: (selection) => available ? directory.select(selection) : Promise.resolve(undefined)
+              select: (selection) => available ? directory.select(selection) : Promise.resolve(undefined),
+              resolveText: (text) => (ctx.locale && typeof ctx.locale.resolveText === 'function')
+                ? ctx.locale.resolveText(text)
+                : (typeof text === 'string' ? text : '')
             };
           }
         }, SafeModelTreeSelect));

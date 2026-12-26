@@ -10,9 +10,7 @@
 
 ## 效果预览 · Screenshots
 
-| 中转站列表（第一级） | 站内模型列表（第二级） |
-| --- | --- |
-| ![中转站列表](docs/screenshots/01-provider-list.png) | ![站内模型列表](docs/screenshots/02-model-list.png) |
+![中转站列表（第一级）](docs/screenshots/01-provider-list.png)
 
 ---
 
@@ -26,6 +24,8 @@
 - **完整键盘交互**：方向键移动、`Enter` 选择、`Esc` 返回上一级/关闭、搜索框内 `↑/↓` 循环高亮。
 - **错误友好**：目录加载失败、会话占用等场景有提示与"重新加载"，不会整块空白。
 - **复用宿主数据通道**：直接使用 Harness 现成的模型目录服务与 `selectModel`，不新建数据链路。
+- **DSH 0.3 扩展位兼容**：保留 `conversation.input.model.options` / `.pane` 子插槽，内置的「智能体团队协作」等模型菜单入口可正常显示并在二级面板中开关。
+- **子智能体会话**：可继续子智能体（continuable subagent）同样可以选择模型。
 
 ## 安装 · Install
 
@@ -52,6 +52,7 @@ dsh plugin --profile <你的 profile> add github:<you>/dsh-model-tree-menu
 3. 点某个中转站 → 进入该站**模型列表**，可搜索、点选。
 4. 选中后自动切回，模型按钮更新为新模型。
 5. 需要调整推理等级时，从根菜单进入"推理等级"。
+6. DSH 0.3 下，根菜单还会显示「智能体团队协作」行，点进去可开启/关闭团队协作。
 
 ## 工作原理 · How it works
 
@@ -63,7 +64,7 @@ dsh plugin --profile <你的 profile> add github:<you>/dsh-model-tree-menu
 
 ## 兼容性 · Compatibility
 
-- 目标宿主：DeepSeek Harness 0.2.1+（Web UI / 桌面应用）。
+- 目标宿主：DeepSeek Harness 0.3.0-rc.5+（Web UI / 桌面应用）。
 - 依赖（均为宿主自带、无需自行安装）：
   - `@deepseek-ai/dsh-client-ui-conversation`
   - `@deepseek-ai/dsh-client-ui-model-selection`（提供 `modelDirectories` 服务）
